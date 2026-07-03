@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SiteGPT — Evaluations</title>
+<link rel="stylesheet" href="app.css" />
+<style>
+  .score{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:22px}
+  .score .kpi .v{font-size:30px}
+  .qrow{padding:16px 0;border-bottom:1px solid var(--line)}
+  .qrow:last-child{border-bottom:none}
+  .qhead{display:flex;justify-content:space-between;gap:12px;align-items:start}
+  .qhead h4{margin:0;font-size:14px;font-weight:600}
+  .ab{margin-top:9px;font-size:13px;color:var(--muted)}
+  .ab b{color:var(--ink);font-weight:600}
+  .badges{display:flex;gap:6px;flex-shrink:0}
+  @media(max-width:720px){.score{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script>
+(async () => {
+  await SiteGPT.init("evals", "Evaluations");
+  const id = await SiteGPT.requireSite();
+  if (!id) return;
+  const site = await SiteGPT.api("/api/sites/" + id);
+  SiteGPT.setStatus(site);
+  const c = document.getElementById("content");
+
+  c.innerHTML = `
+    <p class="eyebrow">Measured quality · ${SiteGPT.esc(site.title||site.url)}</p>
+    <h1 class="page-h">Evaluations</h1>
+    <p class="page-sub">Measure how accurately the bot answers, and how often it strays from the source, before you rely on it.</p>
+    <div style="display:flex;gap:10px;align-items:center;margin-bottom:22px;flex-wrap:wrap">
+      <label style="font-size:13.5px;color:var(--muted)">Questions</label>
+      <select id="n" class="site-switch" style="max-width:90px">
+        <option>8</option><option selected>12</option><option>20</option></select>
+      <button id="run" class="btn">Run evaluation</button>
+      <span id="runmsg" style="font-size:12.5px;color:var(--muted)"></span>
+    </div>
+    <div id="out"></div>`;
+
+  const runBtn = document.getElementById("run");
+  runBtn.onclick = run;
+  load();
+
+  async function run(){
+    if (site.status !== "ready"){ SiteGPT.toast("Site isn't ready yet."); return; }
+    runBtn.disabled = true; runBtn.textContent = "Running…";
+    document.getElementById("runmsg").textContent = "Generating questions and grading — can take a minute or two locally.";
+    try{
+      await SiteGPT.api("/api/evals/" + id + "/run", { method:"POST", headers:{ "Content-Type":"application/json" },
+        body: JSON.stringify({ n_questions: Number(document.getElementById("n").value) }) });
+      SiteGPT.toast("Evaluation complete.");
+      load();
+    }catch(e){ SiteGPT.toast("Eval failed — is Ollama running?"); }
+    runBtn.disabled = false; runBtn.textContent = "Run evaluation";
+    document.getElementById("runmsg").textContent = "";
+  }
+
+  async function load(){
+    const ev = await SiteGPT.api("/api/evals/" + id + "/latest");
+    const out = document.getElementById("out");
+    if (!ev.exists){ out.innerHTML = `<div class="card"><p class="empty">No evaluations yet. Click “Run evaluation” to create the first scorecard.</p></div>`; return; }
+    out.innerHTML = `
+      <div class="score">
+        <div class="kpi"><div class="v">${SiteGPT.pct(ev.accuracy)}</div><div class="k">Answer accuracy</div></div>
+        <div class="kpi"><div class="v">${SiteGPT.pct(ev.avg_faithfulness)}</div><div class="k">Avg grounding</div></div>
+        <div class="kpi"><div class="v" style="color:var(--risk)">${SiteGPT.pct(ev.hallucination_rate)}</div><div class="k">Hallucination rate</div></div>
+        <div class="kpi"><div class="v">${SiteGPT.pct(ev.answer_rate)}</div><div class="k">Answer rate</div></div>
+      </div>
+      <div class="card"><h3>Question-by-question</h3><p class="hint">${ev.n_questions} questions graded against references drawn from the site</p>
+        ${ev.results.map(r => `
+          <div class="qrow">
+            <div class="qhead">
+              <h4>${SiteGPT.esc(r.question)}</h4>
+              <div class="badges">
+                <span class="tag ${r.correct?'yes':'no'}">${r.correct?'correct':'incorrect'}</span>
+                <span class="tag ${r.faithfulness>=0.7?'yes':'no'}">ground ${SiteGPT.pct(r.faithfulness)}</span>
+              </div>
+            </div>
+            <div class="ab"><b>Bot:</b> ${SiteGPT.esc(r.answer)}</div>
+            <div class="ab"><b>Reference:</b> ${SiteGPT.esc(r.reference)}</div>
+            ${r.reason ? `<div class="ab" style="font-family:var(--mono);font-size:11.5px">judge: ${SiteGPT.esc(r.reason)}</div>` : ""}
+          </div>`).join("")}
+      </div>`;
+  }
+})();
+</script>
+</body>
+</html>

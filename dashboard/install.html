@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SiteGPT — Install</title>
+<link rel="stylesheet" href="app.css" />
+<style>
+  pre{font-family:var(--mono);font-size:12.5px;background:#0f1c19;color:#d6e7de;border-radius:12px;
+    padding:16px 18px;overflow:auto;line-height:1.6;margin:0}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .field{margin-bottom:14px}
+  .field label{display:block;font-size:12.5px;color:var(--muted);margin-bottom:5px}
+  .swatch{display:flex;gap:8px;align-items:center}
+  @media(max-width:820px){.row{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script>
+(async () => {
+  await SiteGPT.init("install", "Install");
+  const id = await SiteGPT.requireSite();
+  if (!id) return;
+  const site = await SiteGPT.api("/api/sites/" + id);
+  SiteGPT.setStatus(site);
+  const c = document.getElementById("content");
+  const origin = location.origin;
+
+  c.innerHTML = `
+    <p class="eyebrow">Ship it · ${SiteGPT.esc(site.title||site.url)}</p>
+    <h1 class="page-h">Install the widget</h1>
+    <p class="page-sub">Paste one line before <code>&lt;/body&gt;</code> on the site and the chat bubble appears. Customize it below.</p>
+    <div class="row">
+      <div class="card">
+        <h3>Customize</h3><p class="hint">Changes update the snippet live.</p>
+        <div class="field"><label>Header title</label><input id="t" class="input" value="Ask us anything"></div>
+        <div class="field"><label>Accent color</label>
+          <div class="swatch"><input id="col" type="color" value="#12986e" style="width:46px;height:38px;border:1px solid var(--line);border-radius:9px;background:none">
+          <input id="colTxt" class="input" value="#12986e" style="max-width:130px"></div></div>
+        <button id="copy" class="btn" style="margin-top:6px">Copy snippet</button>
+      </div>
+      <div class="card">
+        <h3>Embed snippet</h3><p class="hint">site-id ${id} · ${SiteGPT.esc(origin)}</p>
+        <pre id="snip"></pre>
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <h3>Live preview</h3>
+      <p class="hint">The real widget is loaded on this page (bottom-right). Click it and ask something — messages log to analytics.</p>
+    </div>`;
+
+  const t = document.getElementById("t"), col = document.getElementById("col"), colTxt = document.getElementById("colTxt");
+  col.oninput = () => { colTxt.value = col.value; render(); };
+  colTxt.oninput = () => { if (/^#[0-9a-fA-F]{6}$/.test(colTxt.value)) col.value = colTxt.value; render(); };
+  t.oninput = render;
+  document.getElementById("copy").onclick = () => {
+    navigator.clipboard.writeText(snippet()).then(() => SiteGPT.toast("Snippet copied."));
+  };
+  render();
+
+  function snippet(){
+    return `<script src="${origin}/widget.js"\n  data-site-id="${id}"\n  data-api="${origin}"\n  data-accent="${col.value}"\n  data-title="${t.value.replace(/"/g,'&quot;')}"><\/script>`;
+  }
+  function render(){ document.getElementById("snip").textContent = snippet(); }
+
+  // load the real widget as a live preview
+  const s = document.createElement("script");
+  s.src = origin + "/widget.js";
+  s.setAttribute("data-site-id", id);
+  s.setAttribute("data-api", origin);
+  s.setAttribute("data-accent", "#12986e");
+  s.setAttribute("data-title", "Ask us anything");
+  document.body.appendChild(s);
+})();
+</script>
+</body>
+</html>

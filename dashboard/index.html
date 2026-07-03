@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SiteGPT — Sites</title>
+<link rel="stylesheet" href="app.css" />
+</head>
+<body>
+<script src="shell.js"></script>
+<script>
+(async () => {
+  await SiteGPT.init("index", "Sites");
+  const c = document.getElementById("content");
+  c.innerHTML = `
+    <p class="eyebrow">Turn any website into a support bot</p>
+    <h1 class="page-h">Your sites</h1>
+    <p class="page-sub">Paste a URL to crawl, chunk, embed, and index it. Then chat with it and measure how well it answers.</p>
+
+    <div class="card" style="margin-bottom:26px">
+      <h3>Index a new site</h3>
+      <p class="hint">Docs, help centers, and FAQ pages work best.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <input id="url" class="input" style="flex:1;min-width:240px" placeholder="https://example.com" />
+        <button id="go" class="btn">Index site</button>
+      </div>
+    </div>
+
+    <div id="list" class="grid" style="grid-template-columns:repeat(auto-fill,minmax(290px,1fr))"></div>`;
+
+  const go = document.getElementById("go");
+  document.getElementById("url").addEventListener("keydown", e => { if (e.key === "Enter") ingest(); });
+  go.onclick = ingest;
+
+  async function ingest(){
+    const url = document.getElementById("url").value.trim();
+    if (!url){ SiteGPT.toast("Enter a URL first"); return; }
+    go.disabled = true; go.textContent = "Starting…";
+    try{
+      const s = await SiteGPT.api("/api/sites", { method:"POST", headers:{ "Content-Type":"application/json" },
+        body: JSON.stringify({ url }) });
+      SiteGPT.setSite(s.id);
+      document.getElementById("url").value = "";
+      SiteGPT.toast("Crawling started — this can take a minute.");
+      render();
+    }catch(e){ SiteGPT.toast("Could not start. Check the URL (needs http:// or https://)."); }
+    go.disabled = false; go.textContent = "Index site";
+  }
+
+  const map = { ready:"ready", crawling:"work", indexing:"work", failed:"fail" };
+
+  async function render(){
+    const sites = await SiteGPT.api("/api/sites");
+    const list = document.getElementById("list");
+    if (!sites.length){ list.innerHTML = `<p class="empty">No sites yet — index one above to begin.</p>`; return; }
+    list.innerHTML = sites.map(s => `
+      <div class="card site-card" data-open="${s.id}">
+        <div class="site-card-head">
+          <h3 class="site-title">${SiteGPT.esc((s.title || s.url).slice(0, 60))}</h3>
+          <div class="site-actions">
+            <span class="pill ${map[s.status] || 'work'}">${s.status}</span>
+            <button class="icon-btn danger" data-del="${s.id}" title="Delete site and all its data" aria-label="Delete">
+              <svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg>
+            </button>
+          </div>
+        </div>
+        <p class="site-url">${SiteGPT.esc(s.url)}</p>
+        <div class="site-meta">${
+          s.status === 'ready' ? `${s.n_pages} pages · ${s.n_chunks} chunks`
+          : s.status === 'failed' ? SiteGPT.esc((s.error || 'failed').slice(0, 90))
+          : 'building knowledge base…'}</div>
+      </div>`).join("");
+
+    // open a site by clicking the card; delete via the trash button
+    list.querySelectorAll("[data-open]").forEach(el => {
+      el.addEventListener("click", ev => {
+        if (ev.target.closest("[data-del]")) return;         // ignore clicks on the delete button
+        location.href = "dashboard.html?id=" + el.getAttribute("data-open");
+      });
+    });
+    list.querySelectorAll("[data-del]").forEach(btn => {
+      btn.addEventListener("click", ev => { ev.stopPropagation(); del(btn.getAttribute("data-del")); });
+    });
+
+    if (sites.some(s => s.status === 'crawling' || s.status === 'indexing')) setTimeout(render, 2500);
+  }
+
+  async function del(id){
+    if (!confirm("Delete this site and everything crawled from it (chunks, questions, evaluations)? This can't be undone.")) return;
+    try{
+      await SiteGPT.api("/api/sites/" + id, { method: "DELETE" });
+      if (String(SiteGPT.siteId()) === String(id)) localStorage.removeItem("sitegpt_site");
+      SiteGPT.toast("Site deleted.");
+      render();
+    }catch(e){ SiteGPT.toast("Delete failed — try again."); }
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

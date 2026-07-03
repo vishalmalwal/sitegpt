@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SiteGPT — Dashboard</title>
+<link rel="stylesheet" href="app.css" />
+<style>
+  .hero{display:grid;grid-template-columns:230px 1fr;gap:30px;align-items:center}
+  .gauge{position:relative;width:200px;height:200px;margin:0 auto}
+  .gauge .num{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+  .gauge .num b{font-family:var(--mono);font-weight:600;font-size:42px;line-height:1}
+  .gauge .num small{font-family:var(--mono);font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-top:4px}
+  .mini{display:flex;justify-content:space-between;align-items:baseline;padding:12px 0;border-bottom:1px dashed var(--line)}
+  .mini:last-child{border-bottom:none}
+  .mini span{color:var(--muted);font-size:13.5px}
+  .mini b{font-family:var(--mono);font-weight:500;font-size:17px}
+  .risk-strip{display:flex;align-items:baseline;gap:9px;margin-top:8px}
+  .risk-strip b{font-family:var(--mono);font-size:24px;color:var(--risk)}
+  .risk-strip span{color:var(--muted);font-size:13px}
+  .vol{display:flex;align-items:flex-end;gap:5px;height:96px;margin-top:6px}
+  .vol .bar{flex:1;background:var(--primary-soft);border-radius:5px 5px 0 0;min-height:3px;position:relative}
+  .vol .bar i{position:absolute;bottom:0;left:0;right:0;background:var(--primary);border-radius:5px 5px 0 0}
+  .vol-x{display:flex;justify-content:space-between;font-family:var(--mono);font-size:10px;color:var(--faint);margin-top:6px}
+  .two{display:grid;grid-template-columns:1.1fr .9fr;gap:16px;align-items:start;margin-top:16px}
+  @media(max-width:820px){.hero{grid-template-columns:1fr}.two{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script>
+(async () => {
+  await SiteGPT.init("dashboard", "Dashboard");
+  const id = await SiteGPT.requireSite();
+  if (!id) return;
+  const c = document.getElementById("content");
+
+  const site = await SiteGPT.api("/api/sites/" + id);
+  SiteGPT.setStatus(site);
+  if (site.status !== "ready"){
+    c.innerHTML = site.status === "failed"
+      ? `<div class="card"><h3>Indexing failed</h3><p class="hint">${SiteGPT.esc(site.error||"Unknown error")}</p></div>`
+      : `<div class="card"><h3>Building the knowledge base…</h3><p class="hint">Crawling, chunking and embedding. This page refreshes automatically.</p></div>`;
+    if (site.status !== "failed") setTimeout(() => location.reload(), 2500);
+    return;
+  }
+
+  const [a, ev] = await Promise.all([
+    SiteGPT.api("/api/analytics/" + id),
+    SiteGPT.api("/api/evals/" + id + "/latest"),
+  ]);
+
+  c.innerHTML = hero(ev) + kpis(a) + panels(a);
+  drawGauge(ev.exists ? ev.avg_faithfulness : null);
+  drawVol(a.volume_by_day);
+  const eb = document.getElementById("evalBtn");
+  if (eb) eb.onclick = () => location.href = "evals.html?id=" + id;
+
+  function hero(ev){
+    const has = ev.exists, halluc = has ? ev.hallucination_rate : null;
+    return `
+    <p class="eyebrow">Answer trust · latest evaluation</p>
+    <div class="card hero" style="margin-bottom:22px">
+      <div class="gauge"><svg viewBox="0 0 120 120" width="200" height="200">
+        <circle cx="60" cy="60" r="52" fill="none" stroke="var(--line)" stroke-width="12"/>
+        <circle id="arc" cx="60" cy="60" r="52" fill="none" stroke="var(--primary)" stroke-width="12"
+          stroke-linecap="round" transform="rotate(-90 60 60)" stroke-dasharray="0 999"/>
+      </svg><div class="num"><b id="gnum">—</b><small>grounding</small></div></div>
+      <div>
+        <h3 style="font-size:16px">How trustworthy are the answers?</h3>
+        <p class="hint" style="margin-bottom:16px">Grounding = share of answer claims traceable to the site's own content. Higher means less room to hallucinate.</p>
+        <div class="mini"><span>Answer accuracy</span><b>${has?SiteGPT.pct(ev.accuracy):'—'}</b></div>
+        <div class="mini"><span>Answered vs deflected</span><b>${has?SiteGPT.pct(ev.answer_rate):'—'}</b></div>
+        <div class="mini"><span>Questions tested</span><b>${has?ev.n_questions:'—'}</b></div>
+        <div class="risk-strip"><b>${SiteGPT.pct(halluc)}</b><span>hallucination rate — answered questions below the grounding bar</span></div>
+        <button id="evalBtn" class="btn ghost" style="margin-top:18px">${has?'View / re-run evaluation':'Run first evaluation'}</button>
+      </div>
+    </div>`;
+  }
+
+  function kpis(a){
+    const cards = [
+      ["Questions asked", a.total_queries],
+      ["Answered", SiteGPT.pct(a.answer_rate)],
+      ["Deflected", SiteGPT.pct(a.deflection_rate)],
+      ["Avg confidence", a.total_queries ? a.avg_confidence : "—"],
+      ["Avg latency", a.total_queries ? a.avg_latency_ms + "ms" : "—"],
+      ["Live grounding", a.avg_faithfulness == null ? "—" : SiteGPT.pct(a.avg_faithfulness)],
+    ];
+    return `<p class="eyebrow">Live traffic · all logged questions</p>
+      <div class="kpis" style="margin-bottom:22px">${cards.map(x =>
+      `<div class="kpi"><div class="v">${x[1]}</div><div class="k">${x[0]}</div></div>`).join("")}</div>`;
+  }
+
+  function panels(a){
+    const vol = `<div class="card"><h3>Question volume</h3><p class="hint">Last 14 days</p>
+      <div class="vol" id="vol"></div><div class="vol-x"><span>14d ago</span><span>today</span></div></div>`;
+    const top = `<div class="card"><h3>Most asked</h3><p class="hint">What visitors want most</p>${
+      a.top_questions.length ? `<table><thead><tr><th>Question</th><th class="num">Count</th></tr></thead><tbody>${
+        a.top_questions.map(q => `<tr><td>${SiteGPT.esc(q.question)}</td><td class="num">${q.count}</td></tr>`).join("")
+      }</tbody></table>` : `<p class="empty">No questions logged yet.</p>`}</div>`;
+    const gaps = `<div class="card"><h3>Coverage gaps</h3><p class="hint">Questions the bot couldn't answer — content to add</p>${
+      a.unanswered.length ? a.unanswered.map(u => `<div style="padding:9px 0;border-bottom:1px solid var(--line);font-size:13.5px">${SiteGPT.esc(u.question)}</div>`).join("")
+      : `<p class="empty">No gaps yet — every question found an answer.</p>`}</div>`;
+    const recent = `<div class="card" style="margin-top:16px"><h3>Recent questions</h3><p class="hint">Newest first · try the <a href="playground.html?id=${id}">Playground</a></p>${
+      a.recent.length ? `<table><thead><tr><th>Question</th><th>Status</th><th class="num">Score</th></tr></thead><tbody>${
+        a.recent.map(r => `<tr><td>${SiteGPT.esc(r.question)}</td><td><span class="tag ${r.answered?'yes':'no'}">${r.answered?'answered':'deflected'}</span></td><td class="num">${r.confidence}</td></tr>`).join("")
+      }</tbody></table>` : `<p class="empty">No traffic yet. Ask something in the Playground or embed the widget.</p>`}</div>`;
+    return vol + `<div class="two" ><div>${top}${recent}</div><div>${gaps}</div></div>`;
+  }
+
+  function drawGauge(v){
+    const num = document.getElementById("gnum"), arc = document.getElementById("arc");
+    if (v == null){ num.textContent = "—"; return; }
+    const score = Math.round(v * 100);
+    num.textContent = score;
+    const C = 2 * Math.PI * 52;
+    const on = C * v;
+    arc.setAttribute("stroke-dasharray", `${on} ${C - on}`);
+    arc.setAttribute("stroke", v < 0.7 ? "var(--risk)" : "var(--primary)");
+  }
+  function drawVol(days){
+    const el = document.getElementById("vol"); if (!el) return;
+    const max = Math.max(1, ...days.map(d => d.count));
+    el.innerHTML = days.map(d => `<div class="bar" title="${d.date}: ${d.count}"><i style="height:${Math.round(d.count/max*100)}%"></i></div>`).join("");
+  }
+})();
+</script>
+</body>
+</html>

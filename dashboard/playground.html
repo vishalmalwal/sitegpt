@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SiteGPT — Playground</title>
+<link rel="stylesheet" href="app.css" />
+<style>
+  .chat{display:flex;flex-direction:column;height:calc(100vh - 220px);min-height:420px}
+  .log{flex:1;overflow-y:auto;padding:6px 2px}
+  .msg{max-width:76%;padding:12px 14px;border-radius:14px;font-size:14px;line-height:1.55;margin-bottom:12px}
+  .msg.user{background:var(--primary);color:#fff;margin-left:auto;border-bottom-right-radius:5px}
+  .msg.bot{background:var(--paper);border:1px solid var(--line);border-bottom-left-radius:5px}
+  .meta{margin-top:9px;font-family:var(--mono);font-size:10.5px;color:var(--muted);display:flex;gap:12px;flex-wrap:wrap}
+  .cites{margin-top:9px;font-size:12px}
+  .cites a{display:block;margin-top:3px}
+  .composer{display:flex;gap:10px;padding-top:14px;border-top:1px solid var(--line)}
+  .dots span{display:inline-block;width:6px;height:6px;margin:0 2px;background:#bbb;border-radius:50%;animation:b 1s infinite}
+  .dots span:nth-child(2){animation-delay:.2s}.dots span:nth-child(3){animation-delay:.4s}
+  @keyframes b{0%,60%,100%{opacity:.3}30%{opacity:1}}
+  .checkrow{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12.5px;margin-top:10px}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script>
+(async () => {
+  await SiteGPT.init("playground", "Playground");
+  const id = await SiteGPT.requireSite();
+  if (!id) return;
+  const site = await SiteGPT.api("/api/sites/" + id);
+  SiteGPT.setStatus(site);
+  const c = document.getElementById("content");
+
+  if (site.status !== "ready"){
+    c.innerHTML = `<div class="card"><h3>Site isn't ready yet</h3><p class="hint">Wait for indexing to finish (status: ${site.status}), then come back.</p></div>`;
+    return;
+  }
+
+  c.innerHTML = `
+    <p class="eyebrow">Test the bot · ${SiteGPT.esc(site.title||site.url)}</p>
+    <h1 class="page-h">Playground</h1>
+    <p class="page-sub">Chat with the bot to test it. Every message feeds your analytics.</p>
+    <div class="card chat">
+      <div class="log" id="log"></div>
+      <div class="composer">
+        <input id="q" class="input" placeholder="Ask about this site…" />
+        <button id="send" class="btn">Send</button>
+      </div>
+      <label class="checkrow"><input type="checkbox" id="judge" /> Score each answer's grounding (slower — one extra model call)</label>
+    </div>`;
+
+  const log = document.getElementById("log"), q = document.getElementById("q"), send = document.getElementById("send");
+  greet();
+  q.addEventListener("keydown", e => { if (e.key === "Enter") ask(); });
+  send.onclick = ask;
+
+  function greet(){ bot("Hi! Ask me anything about " + (site.title || "this site") + "."); }
+
+  async function ask(){
+    const text = q.value.trim(); if (!text) return;
+    user(text); q.value = ""; send.disabled = true;
+    const typing = bot('<span class="dots"><span></span><span></span><span></span></span>');
+    try{
+      const data = await SiteGPT.api("/api/chat", { method:"POST", headers:{ "Content-Type":"application/json" },
+        body: JSON.stringify({ site_id: Number(id), question: text, judge: document.getElementById("judge").checked }) });
+      typing.remove();
+      botAnswer(data);
+    }catch(e){
+      typing.remove();
+      bot("Something went wrong reaching the model. Is Ollama running? (" + SiteGPT.esc(e.message).slice(0,80) + ")");
+    }
+    send.disabled = false; q.focus();
+  }
+
+  function user(t){ push("user", SiteGPT.esc(t)); }
+  function bot(html){ return push("bot", html); }
+  function botAnswer(d){
+    let html = SiteGPT.esc(d.answer);
+    if (d.citations && d.citations.length){
+      html += `<div class="cites"><b>Sources</b>` +
+        d.citations.map(x => `<a href="${SiteGPT.esc(x.url)}" target="_blank" rel="noopener">${SiteGPT.esc(x.title||x.url)}</a>`).join("") + `</div>`;
+    }
+    html += `<div class="meta"><span>${d.answered ? "answered" : "deflected"}</span>` +
+      `<span>confidence ${d.confidence}</span><span>${d.latency_ms}ms</span>` +
+      (d.faithfulness != null ? `<span>grounding ${SiteGPT.pct(d.faithfulness)}</span>` : "") + `</div>`;
+    push("bot", html);
+  }
+  function push(cls, html){
+    const m = document.createElement("div"); m.className = "msg " + cls; m.innerHTML = html;
+    log.appendChild(m); log.scrollTop = log.scrollHeight; return m;
+  }
+})();
+</script>
+</body>
+</html>
