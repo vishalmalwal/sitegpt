@@ -1,4 +1,9 @@
+
+
+
 # SiteGPT — Website-to-Chatbot Platform
+
+Watch the demo: https://github.com/user-attachments/assets/7e5ec480-06df-4002-bca6-6172562ee8ca
 
 Paste a URL → get an embeddable support chatbot backed by a real RAG pipeline, plus a
 dashboard that measures whether it's actually trustworthy: answer accuracy, grounding
